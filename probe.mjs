@@ -2,40 +2,35 @@ import { chromium } from 'playwright';
 const b = await chromium.launch({ headless: false, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled'] });
 const ctx = await b.newContext({ locale: 'en-US', viewport: { width: 1366, height: 900 } });
 const p = await ctx.newPage();
-const txt = async () => { let t=''; for (const f of p.frames()) { try { t += ' || '+(await f.evaluate(()=>document.body?document.body.innerText:'')); } catch(e){} } return t.replace(/\s+/g,' ').slice(0,500); };
 await p.goto('https://github.com/signup', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(e=>console.log('goto err', e.message));
-await p.waitForTimeout(8000);
-for (const f of p.frames()) {
-  if (!/captcha-delivery/.test(f.url())) continue;
-  const html = await f.evaluate(()=>document.body?document.body.innerHTML:'').catch(()=> '');
-  console.log('HTML', html.replace(/\s+/g,' ').slice(0,2500));
-  const els = await f.evaluate(()=>Array.from(document.querySelectorAll('input,button,div[class],[role=checkbox]')).slice(0,40).map(e=>({t:e.tagName,id:e.id,c:(e.className||'').toString().slice(0,60),type:e.type||''})));
-  console.log('ELS', JSON.stringify(els).slice(0,1500));
-}
-// try clicking possible widgets (frame-level click is fine for non-drag)
-for (const f of p.frames()) {
-  if (!/captcha-delivery/.test(f.url())) continue;
-  for (const sel of ['input[type=checkbox]','[role=checkbox]','.ddcheckbox','#checkbox','button']) {
-    try { await f.locator(sel).first().click({ timeout: 1500 }); console.log('clicked', sel); } catch(e) {}
+await p.waitForTimeout(6000);
+// get interstitial url via in-page fetch
+const j = await p.evaluate(async () => { const r = await fetch('/signup/api/leaderboard?limit=10', { headers: { accept: 'application/json' } }); return { s: r.status, t: (await r.text()).slice(0, 3000) }; });
+console.log('FETCH', j.s, j.t.slice(0, 300));
+let url; try { url = JSON.parse(j.t).url; } catch(e) {}
+if (url) {
+  console.log('INT_URL', url.slice(0, 200));
+  await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(e=>console.log('int nav err', e.message));
+  await p.waitForTimeout(5000);
+  console.log('INT_URL_NOW', p.url().slice(0, 160));
+  const html = await p.evaluate(()=>document.documentElement.outerHTML).catch(()=>'');
+  console.log('INT_HTML', html.replace(/\s+/g,' ').slice(0, 6000));
+  const els = await p.evaluate(()=>Array.from(document.querySelectorAll('input,button,div[class],iframe,a')).map(e=>({t:e.tagName,id:e.id,c:(e.className||'').toString().slice(0,70),h:e.offsetHeight,txt:(e.innerText||'').slice(0,40)})));
+  console.log('INT_ELS', JSON.stringify(els).slice(0, 4000));
+  for (const sel of ['div[data-dd-captcha-human-container]','div[data-dd-captcha-human]','[data-dd-captcha-container]','input[type=checkbox]','[role=checkbox]','iframe','.captcha__human__container']) {
+    try { await p.locator(sel).first().click({ timeout: 2000 }); console.log('clicked', sel); } catch(e) { }
   }
-  // drag a slider if present
-  for (const sel of ['[class*=slider]','.slider','[class*=puzzle]']) {
-    try {
-      const el = f.locator(sel).first(); const bb = await el.boundingBox();
-      if (bb) {
-        const fe = await f.frameElement().boundingBox().catch(()=>null);
-        const ox = fe ? fe.x : 0, oy = fe ? fe.y : 0;
-        await p.mouse.move(ox+bb.x+5, oy+bb.y+bb.height/2); await p.mouse.down();
-        await p.mouse.move(ox+bb.x+bb.width-5, oy+bb.y+bb.height/2, { steps: 20 }); await p.mouse.up();
-        console.log('dragged', sel);
-      }
-    } catch(e) { console.log('dragfail', sel, String(e).slice(0,80)); }
-  }
+  await p.waitForTimeout(6000);
+  console.log('INT_AFTER', p.url().slice(0, 160), (await p.evaluate(()=>document.body.innerText)).replace(/\s+/g,' ').slice(0, 400));
+  for (const c of await ctx.cookies()) if (c.name==='datadome') console.log('DD_COOKIE', c.value.slice(0,100));
 }
-for (let i=0;i<10;i++) { await p.waitForTimeout(4000); const t = await txt(); console.log('r'+i, p.url().slice(0,80), '|', t.slice(0,200)); if (!/temporarily restricted|enable JS/i.test(t)) break; }
-console.log('FINAL', p.url().slice(0,120), (await p.content()).slice(0,300).replace(/\s+/g,' '));
-const r1 = await p.evaluate(async () => { try { const r = await fetch('/signup/api/leaderboard?limit=10', { headers: { accept: 'application/json' } }); return { s: r.status, dd: r.headers.get('x-datadome'), body: (await r.text()).slice(0, 900) }; } catch(e){ return { e: String(e) }; } });
-console.log('PAGEFETCH_LB', JSON.stringify(r1));
+// now try github.com again in same context
+await p.goto('https://github.com/signup', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(e=>console.log('nav2 err', e.message));
+await p.waitForTimeout(5000);
+const t2 = (await p.evaluate(()=>document.body.innerText)).replace(/\s+/g,' ').slice(0, 300);
+console.log('SIGNUP2', p.url().slice(0,80), '|', t2);
+const r1 = await p.evaluate(async () => { try { const r = await fetch('/signup/api/leaderboard?limit=10', { headers: { accept: 'application/json' } }); return { s: r.status, dd: r.headers.get('x-datadome'), body: (await r.text()).slice(0, 1200) }; } catch(e){ return { e: String(e) }; } });
+console.log('LB2', JSON.stringify(r1));
 const r2 = await p.evaluate(async () => { try { const r = await fetch('/signup/api/start-session', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: '{}' }); return { s: r.status, dd: r.headers.get('x-datadome'), body: (await r.text()).slice(0, 600) }; } catch(e){ return { e: String(e) }; } });
-console.log('PAGEFETCH_SS', JSON.stringify(r2));
+console.log('SS2', JSON.stringify(r2));
 await b.close();
